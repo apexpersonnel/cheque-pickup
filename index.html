@@ -3844,6 +3844,12 @@ function exportReceipt() {
 function buildReceiptHtml(data, autoPrint) {
   const cheques = (data.cheques || []).sort((a, b) => (parseInt(a.chqNo) || 0) - (parseInt(b.chqNo) || 0));
   const total = cheques.reduce((s, c) => s + (c.netPay || 0), 0);
+  // A returned cheque stays on the receipt — the handover did happen — but the
+  // total is the figure people actually read, so it must not imply the money was
+  // kept. Show what was handed over, what came back, and what was retained.
+  const returnedItems = cheques.filter(c => c.returned);
+  const returnedTotal = returnedItems.reduce((s, c) => s + (c.netPay || 0), 0);
+  const netRetained = total - returnedTotal;
   const collector = data.collector || '';
   const distributor = data.distributor || '';
   const timestamp = data.timestamp || '';
@@ -3855,7 +3861,13 @@ function buildReceiptHtml(data, autoPrint) {
   // generator produces and escape it at every sink.
   const rawReceiptId = String(data.receiptId || '');
   const receiptId = /^[RV]-\d{10,16}(-[0-9a-zA-Z]{1,16})?$/.test(rawReceiptId) ? rawReceiptId : '';
-  const shareUrl = receiptId ? 'https://apexpersonnel.github.io/cheque-pickup?receipt=' + encodeURIComponent(receiptId) : '';
+  // The public link expires after 180 days. Staff can still open an old receipt
+  // from inside the app, but sharing it would send a dead link — so suppress the
+  // share button and QR on expired receipts and say why.
+  const RECEIPT_LINK_DAYS = 180;
+  const ridMs = (String(receiptId).match(/^[RV]-(\d{10,16})/) || [])[1];
+  const linkExpired = ridMs ? ((Date.now() - Number(ridMs)) / 86400000 > RECEIPT_LINK_DAYS) : false;
+  const shareUrl = (receiptId && !linkExpired) ? 'https://apexpersonnel.github.io/cheque-pickup?receipt=' + encodeURIComponent(receiptId) : '';
   const isVoid = data.isVoid || (receiptId && receiptId.startsWith('V-'));
 
   const rows = cheques.map((c, i) => {
@@ -3903,6 +3915,10 @@ function buildReceiptHtml(data, autoPrint) {
     'tr.ret-row td{background:#fffbeb}' +
     '.total-row{border-top:2px solid #333;padding:8px 6px;display:flex;justify-content:space-between;font-weight:700;font-size:13px}' +
     '.total-row .amount{font-family:Courier New,monospace}' +
+    '.total-adj{padding:4px 6px;display:flex;justify-content:space-between;font-size:11px;color:#b45309;font-weight:600}' +
+    '.total-adj .amount{font-family:Courier New,monospace}' +
+    '.total-net{border-top:1px solid #333;padding:7px 6px;display:flex;justify-content:space-between;font-weight:700;font-size:13px}' +
+    '.total-net .amount{font-family:Courier New,monospace}' +
     '.sig-section{margin-top:28px}' +
     '.sig-line{display:flex;align-items:baseline;margin-bottom:16px;font-size:10px;color:#555}' +
     '.sig-label{width:110px;flex-shrink:0}' +
@@ -3930,6 +3946,13 @@ function buildReceiptHtml(data, autoPrint) {
     '<hr class="divider">' +
     '<table><thead><tr><th class="num">#</th><th>Chq No.</th><th>Week</th><th>Name</th><th class="r">Rate</th><th class="r">Hours</th><th class="r">Net Pay</th></tr></thead><tbody>' + rows + '</tbody></table>' +
     '<div class="total-row"><span>Total: ' + cheques.length + ' cheque' + (cheques.length !== 1 ? 's' : '') + (isVoid ? ' voided' : '') + '</span><span class="amount">$' + total.toFixed(2) + '</span></div>' +
+    (returnedItems.length > 0
+      ? '<div class="total-adj"><span>Less ' + returnedItems.length + ' returned</span>'
+        + '<span class="amount">\u2212$' + returnedTotal.toFixed(2) + '</span></div>'
+        + '<div class="total-net"><span>Net retained: ' + (cheques.length - returnedItems.length)
+        + ' cheque' + ((cheques.length - returnedItems.length) !== 1 ? 's' : '') + '</span>'
+        + '<span class="amount">$' + netRetained.toFixed(2) + '</span></div>'
+      : '') +
     '<div class="sig-section">' +
       (isVoid
         ? '<div class="sig-line"><span class="sig-label">Voided by:</span>' + (distributor ? '<span class="sig-filled">' + escapeHtml(distributor) + '</span>' : '<span class="sig-blank"></span>') + '</div>'
@@ -3940,10 +3963,13 @@ function buildReceiptHtml(data, autoPrint) {
     '</div>' +
     // A QR printed on the receipt itself, so the paper copy stays scannable and
     // the code is recoverable long after the on-screen panel has gone.
-    (data.qrImg
+    (data.qrImg && !linkExpired
       ? '<div class="qr-block"><img src="' + escapeHtml(data.qrImg) + '" alt="Receipt QR code" width="132" height="132">'
         + '<div class="qr-cap">Scan for a digital copy of this receipt</div></div>'
-      : '') +
+      : (linkExpired && receiptId
+          ? '<div class="qr-cap" style="margin-top:16px;text-align:center">The shareable link for this receipt expired after '
+            + RECEIPT_LINK_DAYS + ' days. This printed copy remains valid.</div>'
+          : '')) +
     (receiptId ? '<div class="rid">Ref: ' + escapeHtml(receiptId) + '</div>' : '') +
     (function(){
       // FIX: the share URL used to be concatenated into an inline onclick handler.
@@ -6271,8 +6297,41 @@ const _origDoLogout = doLogout;
     });
     const data = JSON.parse(await res.text());
 
-    if (data.error || !data.cheques) {
-      const errHtml = '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Receipt Not Found</title><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:Arial,Helvetica,sans-serif;background:#f7f6f3;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center;padding:24px;color:#555}</style></head><body><div><div style="font-size:44px;margin-bottom:14px">🔍</div><div style="font-size:17px;font-weight:700;margin-bottom:6px;color:#333">Receipt not found</div><div style="font-size:13px">This receipt may have expired or the link is invalid.</div></div></body></html>';
+    if (data.error || !data.cheques || data.cheques.length === 0) {
+      // Show what the server actually said. An expired link and a wrong link are
+      // different problems for the person holding the phone, and "not found" for
+      // an expired receipt sends them looking for a typo that isn't there.
+      // Only ever render our own copy. doPost's catch-all returns
+      // err.toString(), which in Apps Script routinely carries sheet names and
+      // internal detail — echoing it to an anonymous visitor is a disclosure.
+      const errText = String(data.error || '');
+      const expired = /expired/i.test(errText);
+      const emptyButValid = !data.error && Array.isArray(data.cheques);
+      const icon = expired ? '\u23F1\uFE0F' : (emptyButValid ? '\uD83E\uDDFE' : '\uD83D\uDD0D');
+      const heading = expired ? 'This receipt link has expired'
+                    : (emptyButValid ? 'Nothing to show on this receipt'
+                    : 'Receipt not found');
+      const detail = expired
+        ? 'Receipt links stop working after 180 days. Ask the office for a copy.'
+        : (emptyButValid
+            ? 'This receipt exists but has no items to display. The office can look it up for you.'
+            : 'This link may be invalid or expired. Check the link, or ask the office for a copy.');
+      const errHtml = '<!DOCTYPE html><html><head><meta charset="UTF-8">'
+        + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        + '<title>' + escapeHtml(heading) + '</title>'
+        + '<style>*{margin:0;padding:0;box-sizing:border-box}'
+        + 'body{font-family:Arial,Helvetica,sans-serif;background:#f7f6f3;display:flex;align-items:center;'
+        + 'justify-content:center;min-height:100vh;text-align:center;padding:24px;color:#555}'
+        + '.card{max-width:420px}.ic{font-size:44px;margin-bottom:14px}'
+        + '.hd{font-size:17px;font-weight:700;margin-bottom:8px;color:#333}'
+        + '.dt{font-size:13px;line-height:1.55}'
+        + '.ap{font-size:11px;color:#c8a96e;font-weight:700;letter-spacing:.5px;'
+        + 'text-transform:uppercase;margin-bottom:18px}</style></head><body><div class="card">'
+        + '<div class="ap">Apex Personnel</div>'
+        + '<div class="ic">' + icon + '</div>'
+        + '<div class="hd">' + escapeHtml(heading) + '</div>'
+        + '<div class="dt">' + escapeHtml(detail) + '</div>'
+        + '</div></body></html>';
       document.open(); document.write(errHtml); document.close();
       return;
     }
