@@ -450,6 +450,23 @@ body {
 }
 .btn-view-receipt:active { transform:scale(.93); opacity:1; }
 .btn-view-receipt svg { width:12px; height:12px; }
+.btn-return {
+  flex-shrink:0; background:var(--bg-secondary); color:var(--text-secondary);
+  border:1px solid var(--border); border-radius:6px; padding:3px 9px;
+  font-size:10px; font-weight:700; cursor:pointer; font-family:var(--font);
+  display:inline-flex; align-items:center; gap:4px; margin-left:6px;
+  transition:var(--transition);
+}
+.btn-return:hover { border-color:var(--accent); color:var(--accent-text); background:var(--accent-soft); }
+.btn-return:active { transform:scale(.93); }
+.returned-badge {
+  display:inline-flex; align-items:center; gap:4px; font-size:10px; font-weight:700;
+  color:var(--yellow); background:var(--yellow-bg); padding:2px 8px; border-radius:9999px;
+  white-space:nowrap;
+}
+.ret-state { font-size:13px; padding:10px 12px; background:var(--bg); border-radius:8px; margin-bottom:14px; line-height:1.5; }
+.ret-state strong { color:var(--accent-text); font-family:var(--mono); }
+.ret-prev { font-size:11.5px; color:var(--text-secondary); margin-top:5px; word-break:break-word; }
 
 /* ========== COMMENT ROW ========== */
 .chq-comment-row {
@@ -2029,6 +2046,45 @@ table.rp-table td.mono { font-family:var(--mono); font-size:12px; }
   </div>
 </div>
 
+<!-- RETURN CHEQUE -->
+<div class="modal-overlay hidden" id="returnModal">
+  <div class="modal" style="max-width:480px">
+    <h3>↩ Return cheque</h3>
+    <div class="sub">The cheque has come back to us. This makes it available again and keeps a full record of who had it.</div>
+    <div class="ret-state" id="retState"></div>
+    <div class="pf-group">
+      <div class="pf-label">Reason <span style="color:var(--red)">*</span></div>
+      <select class="filter-select" id="retReason" style="width:100%">
+        <option value="">Choose a reason…</option>
+        <option value="Wrong person">Wrong person</option>
+        <option value="Employee returned it">Employee returned it</option>
+        <option value="Amount incorrect">Amount incorrect</option>
+        <option value="Damaged">Damaged</option>
+        <option value="Other">Other</option>
+      </select>
+    </div>
+    <div class="pf-group">
+      <div class="pf-label">Note (optional)</div>
+      <textarea class="pf-textarea" id="retNote" placeholder="Anything worth recording…" style="min-height:70px"></textarea>
+    </div>
+    <div id="retPhotoSection">
+      <div class="photo-area">
+        <button class="btn-camera" id="retCameraBtn"><span class="cam-icon">📷</span><span>Camera</span></button>
+        <button class="btn-upload" id="retUploadBtn"><span class="cam-icon">📁</span><span>Upload</span></button>
+      </div>
+    </div>
+    <div class="skip-photo" id="retSkipPhoto"><div class="skip-toggle"></div><span>Skip photo</span></div>
+    <input type="file" id="retCameraInput" accept="image/*" capture="environment" class="hidden">
+    <input type="file" id="retUploadInput" accept="image/*" class="hidden">
+    <div class="photo-preview" id="retPhotoPreview"><img id="retPhotoImg"><button class="retake-btn" id="retRetakeBtn">✕ Retake</button></div>
+    <div class="upload-error hidden" id="retError"></div>
+    <div class="modal-actions" style="margin-top:16px">
+      <button class="btn-modal btn-modal-secondary" id="retCancelBtn">Cancel</button>
+      <button class="btn-modal btn-modal-primary" id="retConfirmBtn">Confirm return</button>
+    </div>
+  </div>
+</div>
+
 <!-- WEEK NOTE EDITOR -->
 <div class="modal-overlay hidden" id="weekNoteModal">
   <div class="modal" style="max-width:520px">
@@ -2058,6 +2114,7 @@ table.rp-table td.mono { font-family:var(--mono); font-size:12px; }
   <div class="rp-tabs">
     <button class="rp-tab active" data-rp-tab="outstanding">Outstanding cheques</button>
     <button class="rp-tab" data-rp-tab="clients">By client</button>
+    <button class="rp-tab" data-rp-tab="returns">Returns</button>
   </div>
   <div class="rp-controls">
     <select class="filter-select" id="rpWeeks">
@@ -2341,7 +2398,11 @@ function doLogout() {
   postsGroupByClient = false;
   weekNotesData = [];
   weekNotesError = false;
-  rpData = { outstanding: null, clients: null };
+  returningCheque = null;
+  retPhotoDataUrl = null;
+  retSkipPhotoMode = false;
+  $('returnModal').classList.add('hidden');
+  rpData = { outstanding: null, clients: null, returns: null };
   $('reportsScreen').classList.add('hidden');
   $('weekNoteModal').classList.add('hidden');
   $('weekNotes').classList.add('hidden');
@@ -2504,7 +2565,7 @@ document.addEventListener('keydown', e => {
     // Close modals first (highest priority)
     const modals = [
       $('postFormMH'), $('postFormBC'),
-      $('commentModal'), $('webcamModal'), $('adminModal'), $('holdModal'), $('weekNoteModal')
+      $('commentModal'), $('webcamModal'), $('adminModal'), $('holdModal'), $('weekNoteModal'), $('returnModal')
     ];
     for (const m of modals) {
       if (m && !m.classList.contains('hidden')) {
@@ -3229,11 +3290,15 @@ function renderResults() {
           collectedBy = mainPart;
         }
       }
+      const retHistory = returnHistoryHtml(c);
       const receiptBtn = receiptId ? '<button class="btn-view-receipt" data-receipt-id="' + receiptId + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>Receipt</button>' : '';
+      // Any distributed or voided cheque can be handed back. One action covers
+      // both states; the server records which it came from.
+      const returnBtn = '<button class="btn-return" data-return-uid="' + escapeHtml(c.uid) + '" title="Cheque handed back to us — make it available again">↩ Return</button>';
       const badgeContent = isVoided
         ? '<span style="color:#ef4444;font-weight:700">🚫 ' + escapeHtml(collectedBy) + '</span>'
         : signedSvg + ' ' + escapeHtml(collectedBy || 'Collected');
-      row.innerHTML = '<div class="cb" style="border-color:transparent"></div><div class="chq-info"><div class="chq-top"><span class="chq-num" style="opacity:.5">' + escapeHtml(c.chqNo) + '</span><span class="chq-name" style="opacity:.6">' + escapeHtml(c.lastName) + ' ' + escapeHtml(c.firstName) + '</span>' + (c.jigId ? '<span class="chq-jig" style="opacity:.6">' + escapeHtml(c.jigId) + '</span>' : '') + '</div><div class="chq-bottom"><span class="chq-client">' + escapeHtml(c.client) + '</span>' + (c.empNo ? '<span class="chq-detail emp-no">Emp ' + escapeHtml(c.empNo) + '</span>' : '') + (c.payRate ? '<span class="chq-detail">$' + c.payRate.toFixed(2) + '/hr</span>' : '') + (fmtHours(c.hours) ? '<span class="chq-detail">' + fmtHours(c.hours) + 'h</span>' : '') + (showOffice ? '<span class="tag tag-office">' + escapeHtml(c.office) + '</span>' : '') + '</div><div class="signed-badge">' + badgeContent + (collectedAt ? ' · ' + escapeHtml(collectedAt) : '') + receiptBtn + '</div>' + commentHtml + '</div><span class="chq-pay" style="opacity:.5">$' + c.netPay.toFixed(2) + '</span>';
+      row.innerHTML = '<div class="cb" style="border-color:transparent"></div><div class="chq-info"><div class="chq-top"><span class="chq-num" style="opacity:.5">' + escapeHtml(c.chqNo) + '</span><span class="chq-name" style="opacity:.6">' + escapeHtml(c.lastName) + ' ' + escapeHtml(c.firstName) + '</span>' + (c.jigId ? '<span class="chq-jig" style="opacity:.6">' + escapeHtml(c.jigId) + '</span>' : '') + '</div><div class="chq-bottom"><span class="chq-client">' + escapeHtml(c.client) + '</span>' + (c.empNo ? '<span class="chq-detail emp-no">Emp ' + escapeHtml(c.empNo) + '</span>' : '') + (c.payRate ? '<span class="chq-detail">$' + c.payRate.toFixed(2) + '/hr</span>' : '') + (fmtHours(c.hours) ? '<span class="chq-detail">' + fmtHours(c.hours) + 'h</span>' : '') + (showOffice ? '<span class="tag tag-office">' + escapeHtml(c.office) + '</span>' : '') + '</div><div class="signed-badge">' + badgeContent + (collectedAt ? ' · ' + escapeHtml(collectedAt) : '') + receiptBtn + returnBtn + '</div>' + retHistory + commentHtml + '</div><span class="chq-pay" style="opacity:.5">$' + c.netPay.toFixed(2) + '</span>';
     } else {
       const commentHtml = buildCommentRow(c, true);
       const hold = parseHold(c.comment);
@@ -3243,8 +3308,9 @@ function renderResults() {
       if (c.payRate) detailTags += '<span class="chq-detail">$' + c.payRate.toFixed(2) + '/hr</span>';
       if (c.hours) detailTags += '<span class="chq-detail">' + fmtHours(c.hours) + 'h</span>';
       if (showOffice) detailTags += '<span class="tag tag-office">' + escapeHtml(c.office) + '</span>';
+      const retHistory = returnHistoryHtml(c);
       const holdBadge = hold ? '<div class="hold-badge">⏸ ON HOLD' + (hold.reason ? ' — ' + escapeHtml(hold.reason) : '') + ' <span class="hold-by">' + escapeHtml(hold.by) + '</span></div>' : '';
-      row.innerHTML = '<div class="cb">' + checkSvg + '</div><div class="chq-info"><div class="chq-top"><span class="chq-num">' + escapeHtml(c.chqNo) + '</span><span class="chq-name">' + escapeHtml(c.lastName) + ' ' + escapeHtml(c.firstName) + '</span>' + (c.jigId ? '<span class="chq-jig">' + escapeHtml(c.jigId) + '</span>' : '') + '</div><div class="chq-bottom">' + detailTags + '</div>' + holdBadge + commentHtml + '</div><span class="chq-pay">$' + c.netPay.toFixed(2) + '</span>';
+      row.innerHTML = '<div class="cb">' + checkSvg + '</div><div class="chq-info"><div class="chq-top"><span class="chq-num">' + escapeHtml(c.chqNo) + '</span><span class="chq-name">' + escapeHtml(c.lastName) + ' ' + escapeHtml(c.firstName) + '</span>' + (c.jigId ? '<span class="chq-jig">' + escapeHtml(c.jigId) + '</span>' : '') + '</div><div class="chq-bottom">' + detailTags + '</div>' + holdBadge + retHistory + commentHtml + '</div><span class="chq-pay">$' + c.netPay.toFixed(2) + '</span>';
       row.addEventListener('click', e => { if (e.target.closest('.btn-comment') || e.target.closest('.btn-report-mh') || e.target.closest('.btn-hold')) return; toggleSelect(c.uid); });
     }
     // Attach comment edit handler
@@ -3253,6 +3319,8 @@ function renderResults() {
     // Attach receipt view handler
     const receiptBtn2 = row.querySelector('.btn-view-receipt');
     if (receiptBtn2) receiptBtn2.addEventListener('click', e => { e.stopPropagation(); viewReceipt(receiptBtn2.dataset.receiptId); });
+    const retBtn = row.querySelector('.btn-return');
+    if (retBtn) retBtn.addEventListener('click', e => { e.stopPropagation(); openReturnModal(c); });
     // Attach report missing hours handler
     const reportBtn = row.querySelector('.btn-report-mh');
     if (reportBtn) reportBtn.addEventListener('click', e => { e.stopPropagation(); openMHFromCheque(c); });
@@ -3795,7 +3863,13 @@ function buildReceiptHtml(data, autoPrint) {
     if (c.empNo) idParts.push('Emp ' + escapeHtml(c.empNo));
     if (c.jigId) idParts.push('JIG ' + escapeHtml(c.jigId));
     const idLine = idParts.length ? '<div class="id-sub">' + idParts.join(' · ') + '</div>' : '';
-    return '<tr><td class="num">' + (i + 1) + '</td><td class="chq">' + escapeHtml(c.chqNo) + '</td><td class="week">' + escapeHtml(c.week || '') + '</td><td>' + escapeHtml(c.name) + idLine + '</td><td class="rate">' + (c.payRate ? '$' + Number(c.payRate).toFixed(2) : '') + '</td><td class="hrs">' + (c.hours ? Number(c.hours).toFixed(1) : '') + '</td><td class="pay">$' + (c.netPay || 0).toFixed(2) + '</td></tr>';
+    // A cheque that has since come back is flagged on the receipt, so anyone
+    // holding it — including the employee via the QR link — can see that.
+    const retMark = c.returned
+      ? '<div class="ret-note">RETURNED' + (c.returnedAt ? ' ' + escapeHtml(String(c.returnedAt).slice(0, 10)) : '')
+        + (c.returnReason ? ' — ' + escapeHtml(c.returnReason) : '') + '</div>'
+      : '';
+    return '<tr' + (c.returned ? ' class="ret-row"' : '') + '><td class="num">' + (i + 1) + '</td><td class="chq">' + escapeHtml(c.chqNo) + '</td><td class="week">' + escapeHtml(c.week || '') + '</td><td>' + escapeHtml(c.name) + idLine + retMark + '</td><td class="rate">' + (c.payRate ? '$' + Number(c.payRate).toFixed(2) : '') + '</td><td class="hrs">' + (c.hours ? Number(c.hours).toFixed(1) : '') + '</td><td class="pay">$' + (c.netPay || 0).toFixed(2) + '</td></tr>';
   }).join('');
 
   const title = isVoid ? 'Cheque Void Receipt' : 'Cheque Distribution Receipt';
@@ -3825,6 +3899,8 @@ function buildReceiptHtml(data, autoPrint) {
     'td.hrs{text-align:right;font-family:Courier New,monospace;font-size:10px;color:#555}' +
     'td.pay{text-align:right;font-family:Courier New,monospace;font-weight:700;white-space:nowrap}' +
     '.id-sub{font-size:8.5px;color:#888;margin-top:2px;font-family:Courier New,monospace;letter-spacing:.2px}' +
+    '.ret-note{font-size:8.5px;font-weight:700;color:#b45309;margin-top:2px;letter-spacing:.3px}' +
+    'tr.ret-row td{background:#fffbeb}' +
     '.total-row{border-top:2px solid #333;padding:8px 6px;display:flex;justify-content:space-between;font-weight:700;font-size:13px}' +
     '.total-row .amount{font-family:Courier New,monospace}' +
     '.sig-section{margin-top:28px}' +
@@ -4697,6 +4773,222 @@ modalUploadBtn.addEventListener('click', async () => {
 });
 
 // =============================================
+// RETURNS — hand a distributed or voided cheque back into circulation
+// =============================================
+// The server logs the previous signature to _Returns before clearing it, so the
+// record of who collected the cheque survives the return. Nothing here should
+// imply the history is gone.
+
+let returningCheque = null;
+let retPhotoDataUrl = null;
+let retSkipPhotoMode = false;
+
+// A small marker wherever the cheque appears, whether it is currently out or
+// back on the shelf. A cheque that has bounced before is worth a second look.
+function returnHistoryHtml(c) {
+  if (!c || !c.returnCount) return '';
+  const last = c.lastReturn || {};
+  const when = last.returnedAt ? formatPostTime(last.returnedAt) : '';
+  const bits = [];
+  if (last.reason) bits.push(last.reason);
+  if (last.returnedBy) bits.push(last.returnedBy);
+  if (when) bits.push(when);
+  return '<div class="chq-comment-row"><span class="returned-badge">↩ Returned '
+    + (c.returnCount > 1 ? c.returnCount + '×' : 'once')
+    + (bits.length ? ' · ' + escapeHtml(bits.join(' · ')) : '') + '</span></div>';
+}
+
+function openReturnModal(cheque) {
+  returningCheque = cheque;
+  retPhotoReqId++;          // drop any FileReader still running for a previous cheque
+  retPhotoDataUrl = null;
+  retSkipPhotoMode = false;
+
+  const isVoided = String(cheque.signatureText || '').indexOf('VOIDED by') === 0;
+  $('retState').innerHTML =
+    '<div><strong>' + escapeHtml(cheque.chqNo) + '</strong> — ' + escapeHtml(cheque.lastName + ' ' + cheque.firstName)
+      + ' · $' + (cheque.netPay || 0).toFixed(2) + '</div>'
+    + '<div class="ret-prev">Currently marked <strong>' + (isVoided ? 'VOIDED' : 'COLLECTED') + '</strong>: '
+      + escapeHtml(cheque.signatureText || '') + '</div>'
+    + '<div class="ret-prev">That record is kept in the returns log — returning the cheque does not erase it.</div>';
+
+  $('retReason').value = '';
+  $('retNote').value = '';
+  $('retError').classList.add('hidden');
+  $('retPhotoPreview').style.display = 'none';
+  $('retSkipPhoto').classList.remove('active');
+  $('retPhotoSection').style.display = '';
+  $('retConfirmBtn').disabled = false;
+  $('returnModal').classList.remove('hidden');
+}
+
+function closeReturnModal() {
+  $('returnModal').classList.add('hidden');
+  returningCheque = null;
+  retPhotoReqId++;
+  retPhotoDataUrl = null;
+}
+
+$('retCancelBtn').addEventListener('click', closeReturnModal);
+$('returnModal').addEventListener('click', e => { if (e.target === $('returnModal')) closeReturnModal(); });
+
+$('retSkipPhoto').addEventListener('click', () => {
+  retSkipPhotoMode = !retSkipPhotoMode;
+  $('retSkipPhoto').classList.toggle('active', retSkipPhotoMode);
+  $('retPhotoSection').style.display = retSkipPhotoMode ? 'none' : '';
+  if (retSkipPhotoMode) { retPhotoDataUrl = null; $('retPhotoPreview').style.display = 'none'; }
+});
+
+$('retCameraBtn').addEventListener('click', () => $('retCameraInput').click());
+$('retUploadBtn').addEventListener('click', () => $('retUploadInput').click());
+$('retRetakeBtn').addEventListener('click', () => { retPhotoDataUrl = null; $('retPhotoPreview').style.display = 'none'; });
+
+// Resize to 1200px wide, re-encode at JPEG 0.85 and burn the context into the
+// pixels — same treatment stampPhoto gives pickup and void photos.
+function stampReturnPhoto(dataUrl, cheque, reason) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onerror = () => reject(new Error('image decode failed'));
+    img.onload = function() {
+      try {
+        const canvas = $('stampCanvas');
+        const maxW = 1200;
+        let w = img.width, h = img.height;
+        if (!w || !h) return reject(new Error('empty image'));
+        if (w > maxW) { h = h * maxW / w; w = maxW; }
+        canvas.width = w; canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+
+        const now = new Date();
+        const lines = [
+          '↩ RETURNED — ' + reason,
+          'Cheque ' + cheque.chqNo + ' · ' + cheque.lastName + ' ' + cheque.firstName,
+          'Processed by: ' + (currentUser ? currentUser.name : ''),
+          now.toLocaleDateString('en-CA') + ' ' + now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+        ];
+        const pad = 14, fs = Math.max(14, w * 0.022), lh = fs * 1.5;
+        const boxH = lines.length * lh + pad * 2, sy = h - boxH;
+        ctx.fillStyle = 'rgba(180,83,9,0.82)';
+        ctx.fillRect(0, sy, w, boxH);
+        ctx.fillStyle = '#fff';
+        ctx.font = '600 ' + fs + 'px Outfit,sans-serif';
+        lines.forEach((line, i) => ctx.fillText(line, pad, sy + pad + (i + 1) * lh - 4));
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      } catch (e) { reject(e); }
+    };
+    img.src = dataUrl;
+  });
+}
+
+// FIX: a pending FileReader had no generation token, so picking a large photo for
+// cheque A, cancelling, then opening cheque B could land A's image in B's return.
+let retPhotoReqId = 0;
+function handleReturnPhoto(e) {
+  const file = e.target.files[0]; if (!file) return;
+  const myReq = ++retPhotoReqId;
+  const forCheque = returningCheque ? returningCheque.uid : null;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    if (myReq !== retPhotoReqId) return;                                  // superseded
+    if (!returningCheque || returningCheque.uid !== forCheque) return;     // different cheque now
+    retPhotoDataUrl = ev.target.result;
+    $('retPhotoImg').src = retPhotoDataUrl;
+    $('retPhotoPreview').style.display = 'block';
+  };
+  reader.onerror = () => { $('retError').textContent = 'Could not read that image'; $('retError').classList.remove('hidden'); };
+  reader.readAsDataURL(file);
+  e.target.value = '';
+}
+$('retCameraInput').addEventListener('change', handleReturnPhoto);
+$('retUploadInput').addEventListener('change', handleReturnPhoto);
+
+$('retConfirmBtn').addEventListener('click', async function() {
+  if (!returningCheque) return;
+  const c = returningCheque;
+  const reason = $('retReason').value;
+  if (!reason) { $('retError').textContent = 'Pick a reason for the return'; $('retError').classList.remove('hidden'); return; }
+
+  $('retConfirmBtn').disabled = true;
+  $('retError').classList.add('hidden');
+
+  // Pickup and void photos are resized and stamped before upload; returns were
+  // sending the raw camera dataURL — an 8 MB phone photo became ~11 MB of base64
+  // in one POST, which fails on cellular at the counter, and carried no
+  // provenance overlay.
+  let filename = '';
+  let photoPayload = '';
+  if (retPhotoDataUrl) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    filename = 'RETURN_' + (c.week || 'Unknown') + '_' + String(c.chqNo).replace(/[^\w]/g, '') + '_' + stamp + '.jpg';
+    try {
+      const stamped = await stampReturnPhoto(retPhotoDataUrl, c, reason);
+      photoPayload = stamped ? stamped.split(',')[1] : '';
+    } catch (e) { photoPayload = ''; }
+    if (!photoPayload) {
+      $('retError').textContent = 'Could not process that photo. Retake it, or use Skip photo.';
+      $('retError').classList.remove('hidden');
+      $('retConfirmBtn').disabled = false;
+      return;
+    }
+  }
+
+  try {
+    const res = await api({
+      action: 'returnCheque',
+      sheetName: c.sheetName, rowIndex: c.rowIndex, chqNo: c.chqNo,
+      week: c.week, office: c.office, netPay: c.netPay,
+      reason: reason, note: $('retNote').value.trim(),
+      photoFilename: filename,
+      photoBase64: photoPayload
+    });
+
+    if (res && res.error) {
+      $('retError').textContent = res.error;
+      $('retError').classList.remove('hidden');
+      $('retConfirmBtn').disabled = false;
+      return;
+    }
+
+    // The cheque is available again — reflect it locally without a full refetch.
+    // Update EVERY object that could be rendered: renderResults() iterates
+    // searchResults, which on the server-fallback path holds different objects
+    // from allCheques, so mutating allCheques alone left the row still showing
+    // "Collected". Also verify the cheque number before mutating — uid is
+    // positional, so after a row shift it can resolve to a different employee.
+    const mark = (x) => {
+      if (!x || String(x.chqNo) !== String(c.chqNo)) return;
+      x.hasSignature = false;
+      x.signatureText = '';
+      x.returnCount = (x.returnCount || 0) + 1;
+      x.lastReturn = {
+        returnedAt: res.returnedAt, previousState: res.previousState,
+        reason: reason, returnedBy: currentUser ? currentUser.name : ''
+      };
+    };
+    mark(c);
+    mark(allCheques.find(x => x.uid === c.uid));
+    mark(searchResults.find(x => x.uid === c.uid));
+    if (cart.has(c.uid)) mark(cart.get(c.uid));
+    try { cacheRecentData(); } catch (e) {}
+
+    closeReturnModal();
+    renderResults(); renderCart();
+    showToast('↩ ' + c.chqNo + ' returned and available again');
+
+    // A photo that silently failed to store matters here for the same reason it
+    // does on pickup — it is the evidence the cheque came back.
+    if (res.photoError || (retPhotoDataUrl && !res.photoUrl)) {
+      showToast('⚠️ Cheque returned, but the photo was NOT saved' + (res.photoError ? ' (' + res.photoError + ')' : ''));
+    }
+  } catch (err) {
+    $('retError').textContent = 'Failed: ' + err.message;
+    $('retError').classList.remove('hidden');
+    $('retConfirmBtn').disabled = false;
+  }
+});
+
+// =============================================
 // WEEK NOTES
 // =============================================
 // A shared reference note per payroll week + office. Editable by anyone who can
@@ -5556,7 +5848,7 @@ async function deletePostComment(postId, commentId) {
 // return every office's payroll regardless of the caller's own office scope.
 
 let rpTab = 'outstanding';
-let rpData = { outstanding: null, clients: null };
+let rpData = { outstanding: null, clients: null, returns: null };
 let rpLoading = false;
 
 function openReports() {
@@ -5573,14 +5865,16 @@ $('reportsScreen').querySelectorAll('.rp-tab').forEach(btn => {
     $('reportsScreen').querySelectorAll('.rp-tab').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     rpTab = btn.dataset.rpTab;
+    // Returns are shown in full rather than windowed — the history is the point.
+    $('rpWeeks').disabled = (rpTab === 'returns');
     if (!rpData[rpTab]) loadReport(true); else renderReport();
   });
 });
 $('rpRefreshBtn').addEventListener('click', () => loadReport(true));
-$('rpWeeks').addEventListener('change', () => { rpData = { outstanding: null, clients: null }; loadReport(true); });
+$('rpWeeks').addEventListener('change', () => { rpData = { outstanding: null, clients: null, returns: null }; loadReport(true); });
 $('rpOffice').addEventListener('change', () => {
   // Narrowing to one office also narrows what the server reads, so refetch.
-  rpData = { outstanding: null, clients: null };
+  rpData = { outstanding: null, clients: null, returns: null };
   loadReport(true);
 });
 $('rpSearch').addEventListener('input', renderReport);
@@ -5597,7 +5891,8 @@ async function loadReport(force) {
   $('rpBody').innerHTML = '<div class="rp-loading">Reading the payroll sheets… this can take a few seconds.</div>';
   const weeks = parseInt($('rpWeeks').value, 10) || 8;
   try {
-    const action = rpTab === 'outstanding' ? 'getOutstanding' : 'getClientSummary';
+    const action = rpTab === 'outstanding' ? 'getOutstanding'
+                 : rpTab === 'returns' ? 'getReturns' : 'getClientSummary';
     const res = await api({ action: action, weeks: weeks, office: $('rpOffice').value || 'ALL' });
     if (myReq !== rpReqId) return;   // superseded by a newer request
     if (res && res.error) {
@@ -5649,7 +5944,7 @@ function renderReport() {
   const offSel = $('rpOffice');
   const offices = new Set();
   Object.keys(weeksData || {}).forEach(w => (weeksData[w] || []).forEach(o => offices.add(o)));
-  (rpTab === 'outstanding' ? (data.cheques || []) : (data.clients || [])).forEach(r => {
+  (rpTab === 'outstanding' ? (data.cheques || []) : rpTab === 'returns' ? (data.returns || []) : (data.clients || [])).forEach(r => {
     if (r.office) offices.add(r.office);
     (r.offices || []).forEach(o => offices.add(o));
   });
@@ -5683,6 +5978,40 @@ function renderReport() {
               + '<td>' + escapeHtml(r.client || '') + '</td>'
               + '<td class="r mono">' + money(r.netPay) + '</td>'
               + '<td>' + escapeHtml((r.comment || '').slice(0, 60)) + '</td></tr>').join('')
+          + '</tbody></table></div>');
+  } else if (rpTab === 'returns') {
+    const rows = rpFilterRows(data.returns || [], ['name', 'client', 'chqNo', 'reason', 'returnedBy', 'note']);
+    const value = rows.reduce((s2, r) => s2 + (r.netPay || 0), 0);
+    const byReason = {};
+    rows.forEach(r => { const k = r.reason || '—'; byReason[k] = (byReason[k] || 0) + 1; });
+    const topReason = Object.keys(byReason).sort((a, b) => byReason[b] - byReason[a])[0];
+    body.innerHTML =
+      '<div class="rp-stats">'
+      + statTile('Returns', rows.length)
+      + statTile('Value returned', money(value))
+      + statTile('Most common', topReason ? topReason + ' (' + byReason[topReason] + ')' : '—')
+      + statTile('Weeks scanned', 'all')
+      + '</div>'
+      + (rows.length === 0
+        ? '<div class="rp-empty">No cheques have been returned.</div>'
+        : '<div class="rp-table-wrap"><table class="rp-table"><thead><tr>'
+          + '<th>Returned</th><th>Week</th><th>Office</th><th>Chq&nbsp;No.</th><th>Name</th><th>Client</th>'
+          + '<th class="r">Net Pay</th><th>Was</th><th>Reason</th><th>By</th><th>Note</th>'
+          + '</tr></thead><tbody>'
+          + rows.map(r =>
+              '<tr><td>' + escapeHtml(String(r.returnedAt || '').slice(0, 10)) + '</td>'
+              + '<td class="mono">' + escapeHtml(r.week || '') + '</td>'
+              + '<td>' + escapeHtml(r.office || '') + '</td>'
+              + '<td class="mono">' + escapeHtml(r.chqNo || '') + '</td>'
+              + '<td>' + escapeHtml(r.name || '') + '</td>'
+              + '<td>' + escapeHtml(r.client || '') + '</td>'
+              + '<td class="r mono">' + money(r.netPay) + '</td>'
+              + '<td>' + (r.previousState === 'voided'
+                  ? '<span class="rp-age stale">voided</span>'
+                  : '<span class="rp-age warn">collected</span>') + '</td>'
+              + '<td>' + escapeHtml(r.reason || '') + '</td>'
+              + '<td>' + escapeHtml(r.returnedBy || '') + '</td>'
+              + '<td>' + escapeHtml((r.note || '').slice(0, 60)) + '</td></tr>').join('')
           + '</tbody></table></div>');
   } else {
     const rows = rpFilterRows(data.clients || [], ['client']);
@@ -5731,6 +6060,11 @@ function exportReport() {
     rows = [['Weeks old', 'Week', 'Office', 'Chq No.', 'Name', 'Client', 'Emp No', 'JIG ID', 'Net Pay', 'Note']]
       .concat(list.map(r => [r.weeksOld, r.week, r.office, r.chqNo, r.name, r.client || '', r.empNo || '', r.jigId || '', r.netPay || 0, r.comment || '']));
     filename = 'outstanding-cheques-' + new Date().toISOString().slice(0, 10) + '.xlsx';
+  } else if (rpTab === 'returns') {
+    const list = rpFilterRows(data.returns || [], ['name', 'client', 'chqNo', 'reason', 'returnedBy', 'note']);
+    rows = [['Returned at', 'Week', 'Office', 'Chq No.', 'Name', 'Client', 'Net Pay', 'Previous state', 'Reason', 'Note', 'Returned by', 'Original receipt', 'Previous signature']]
+      .concat(list.map(r => [r.returnedAt, r.week, r.office, r.chqNo, r.name, r.client, r.netPay || 0, r.previousState, r.reason, r.note || '', r.returnedBy, r.originalReceiptId || '', r.previousSignature || '']));
+    filename = 'cheque-returns-' + new Date().toISOString().slice(0, 10) + '.xlsx';
   } else {
     const list = rpFilterRows(data.clients || [], ['client']);
     rows = [['Client', 'Offices', 'Outstanding count', 'Outstanding value', 'Collected count', 'Collected value', 'Voided', 'Open queries']]
@@ -5740,7 +6074,7 @@ function exportReport() {
 
   try {
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), rpTab === 'outstanding' ? 'Outstanding' : 'Clients');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), rpTab === 'outstanding' ? 'Outstanding' : rpTab === 'returns' ? 'Returns' : 'Clients');
     XLSX.writeFile(wb, filename);
     showToast('✅ Exported ' + (rows.length - 1) + ' row(s)');
   } catch (e) { showToast('Export failed: ' + e.message); }
