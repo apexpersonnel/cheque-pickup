@@ -4182,9 +4182,13 @@ function buildReceiptHtml(data, autoPrint) {
 const cameraInput = $('cameraInput'), uploadInput = $('uploadInput');
 const webcamModal = $('webcamModal'), webcamVideo = $('webcamVideo'), webcamError = $('webcamError');
 let webcamStream = null;
+// Which flow's photo the shared webcam modal is currently capturing for.
+// 'pickup' (default) | 'return' | 'recall' — set by whichever Camera button
+// opened the modal, read by the Capture button to route the snapped frame.
+let webcamTarget = 'pickup';
 
 function isMobile() { return /iPhone|iPad|iPod|Android/i.test(navigator.userAgent); }
-$('cameraBtn').addEventListener('click', () => { if (isMobile()) cameraInput.click(); else openWebcam(); });
+$('cameraBtn').addEventListener('click', () => { if (isMobile()) cameraInput.click(); else openWebcam('pickup'); });
 $('uploadBtn').addEventListener('click', () => uploadInput.click());
 cameraInput.addEventListener('change', handlePhoto);
 uploadInput.addEventListener('change', handlePhoto);
@@ -4233,7 +4237,8 @@ function handlePhoto(e) {
   reader.readAsDataURL(file); e.target.value = '';
 }
 
-async function openWebcam() {
+async function openWebcam(target) {
+  webcamTarget = target || 'pickup';
   webcamModal.classList.remove('hidden'); webcamError.classList.add('hidden');
   try { webcamStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }); webcamVideo.srcObject = webcamStream; }
   catch (err) { webcamError.textContent = 'Camera error: ' + err.message; webcamError.classList.remove('hidden'); }
@@ -4245,7 +4250,15 @@ $('webcamSnapBtn').addEventListener('click', () => {
   if (!webcamStream) return;
   const c = document.createElement('canvas'); c.width = webcamVideo.videoWidth; c.height = webcamVideo.videoHeight;
   c.getContext('2d').drawImage(webcamVideo, 0, 0);
-  photoDataUrl = c.toDataURL('image/jpeg', 0.85); photoImg.src = photoDataUrl; photoPreview.style.display = 'block'; updateConfirmBtn(); closeWebcam();
+  const dataUrl = c.toDataURL('image/jpeg', 0.85);
+  if (webcamTarget === 'return') {
+    retPhotoDataUrl = dataUrl; $('retPhotoImg').src = dataUrl; $('retPhotoPreview').style.display = 'block';
+  } else if (webcamTarget === 'recall') {
+    recallPhotoDataUrl = dataUrl; $('recallPhotoImg').src = dataUrl; $('recallPhotoPreview').style.display = 'block';
+  } else {
+    photoDataUrl = dataUrl; photoImg.src = dataUrl; photoPreview.style.display = 'block'; updateConfirmBtn();
+  }
+  closeWebcam();
 });
 
 // =============================================
@@ -5047,7 +5060,7 @@ $('retSkipPhoto').addEventListener('click', () => {
   if (retSkipPhotoMode) { retPhotoDataUrl = null; $('retPhotoPreview').style.display = 'none'; }
 });
 
-$('retCameraBtn').addEventListener('click', () => $('retCameraInput').click());
+$('retCameraBtn').addEventListener('click', () => { if (isMobile()) $('retCameraInput').click(); else openWebcam('return'); });
 $('retUploadBtn').addEventListener('click', () => $('retUploadInput').click());
 $('retRetakeBtn').addEventListener('click', () => { retPhotoDataUrl = null; $('retPhotoPreview').style.display = 'none'; });
 
@@ -5273,11 +5286,11 @@ $('recallSkipPhoto').addEventListener('click', () => {
   if (recallSkipPhotoMode) { recallPhotoDataUrl = null; $('recallPhotoPreview').style.display = 'none'; }
 });
 
-// Same pattern as the Return modal's camera button — just opens the file
-// input (the OS camera picker on mobile via capture="environment"; a plain
-// file browser on desktop). No shared-webcam-modal integration, to avoid
-// touching that flow's existing target-photo assumptions.
-$('recallCameraBtn').addEventListener('click', () => $('recallCameraInput').click());
+// On mobile, the hidden file input's capture="environment" attribute opens
+// the device camera directly. On desktop there's no such attribute behavior,
+// so route through the shared webcam modal (getUserMedia) instead — same as
+// the pickup and return photo buttons.
+$('recallCameraBtn').addEventListener('click', () => { if (isMobile()) $('recallCameraInput').click(); else openWebcam('recall'); });
 $('recallUploadBtn').addEventListener('click', () => $('recallUploadInput').click());
 $('recallRetakeBtn').addEventListener('click', () => { recallPhotoDataUrl = null; $('recallPhotoPreview').style.display = 'none'; });
 
