@@ -2292,6 +2292,22 @@ function genReceiptId(prefix) {
   return prefix + '-' + Date.now() + '-' + r;
 }
 
+// Printed/exported cheque lists (receipts, Uncollected/Recalled lists) sort by
+// week ending — most recent first — then by cheque number ascending. weekOrder
+// is already newest-first from the server (getWeeks/getWeekData sort on real
+// dates), so its index is reused as the recency key rather than re-parsing
+// "WE####" strings here, which would break silently across a year boundary.
+// A week not present in weekOrder sorts last rather than throwing off the rest.
+function weekRecency_(week) {
+  const i = weekOrder.indexOf(week);
+  return i === -1 ? Infinity : i;
+}
+function sortByWeekThenChq_(a, b) {
+  const wr = weekRecency_(a.week) - weekRecency_(b.week);
+  if (wr !== 0) return wr;
+  return (parseInt(a.chqNo) || 0) - (parseInt(b.chqNo) || 0);
+}
+
 // =============================================
 // STATE
 // =============================================
@@ -4009,7 +4025,7 @@ function exportReceipt() {
 
 // -- Shared receipt HTML builder --
 function buildReceiptHtml(data, autoPrint) {
-  const cheques = (data.cheques || []).sort((a, b) => (parseInt(a.chqNo) || 0) - (parseInt(b.chqNo) || 0));
+  const cheques = (data.cheques || []).slice().sort(sortByWeekThenChq_);
   const total = cheques.reduce((s, c) => s + (c.netPay || 0), 0);
   // A returned cheque stays on the receipt — the handover did happen — but the
   // total is the figure people actually read, so it must not imply the money was
@@ -5476,7 +5492,6 @@ async function openChequeListModal(mode, preset) {
   if (mode === 'uncollected') {
     await loadViewData(week, office, false);
     const rows = allCheques.filter(c => c.week === week && (office === 'ALL' || c.office === office) && !c.hasSignature);
-    rows.sort((a, b) => (parseInt(a.chqNo) || 0) - (parseInt(b.chqNo) || 0));
     listModalRows = normalizeListRows(mode, rows);
   } else {
     try {
@@ -5492,21 +5507,24 @@ async function openChequeListModal(mode, preset) {
 }
 
 // Both live cheque objects and _Recalls log rows flatten to one common row
-// shape, so render/select/export below never has to branch on mode.
+// shape, so render/select/export below never has to branch on mode. Sorted
+// here — most recent week ending first, then cheque number ascending — so
+// every caller (on-screen list, the "just recalled" preset, and the printed
+// export) gets the same order without each having to remember to sort.
 function normalizeListRows(mode, source) {
-  if (mode === 'uncollected') {
-    return source.map(c => ({
-      id: c.uid, chqNo: c.chqNo, name: (c.lastName + ' ' + c.firstName).trim(),
-      client: c.client || '', netPay: c.netPay || 0, week: c.week, office: c.office,
-      sub: c.office || ''
-    }));
-  }
-  return source.map(r => ({
-    id: r.id || (r.batchId + '_' + r.chqNo), chqNo: r.chqNo, name: r.name || '',
-    client: r.client || '', netPay: r.netPay || 0, week: r.week, office: r.office,
-    sub: [r.office, r.recalledBy, r.recalledAt ? formatPostTime(r.recalledAt) : ''].filter(Boolean).join(' · '),
-    note: r.note || ''
-  }));
+  const rows = mode === 'uncollected'
+    ? source.map(c => ({
+        id: c.uid, chqNo: c.chqNo, name: (c.lastName + ' ' + c.firstName).trim(),
+        client: c.client || '', netPay: c.netPay || 0, week: c.week, office: c.office,
+        sub: c.office || ''
+      }))
+    : source.map(r => ({
+        id: r.id || (r.batchId + '_' + r.chqNo), chqNo: r.chqNo, name: r.name || '',
+        client: r.client || '', netPay: r.netPay || 0, week: r.week, office: r.office,
+        sub: [r.office, r.recalledBy, r.recalledAt ? formatPostTime(r.recalledAt) : ''].filter(Boolean).join(' · '),
+        note: r.note || ''
+      }));
+  return rows.sort(sortByWeekThenChq_);
 }
 
 function renderChequeListModal() {
