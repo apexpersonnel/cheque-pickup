@@ -2,27 +2,21 @@
 <html lang="en-CA">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F8A64">
+<meta name="description" content="Sign up, upload your documents and see which cheques are ready to pick up.">
 <title>JobsInBrantford</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F8A64'/%3E%3Ctext x='16' y='21' font-family='Arial' font-weight='800' font-size='12' fill='white' text-anchor='middle'%3EJiB%3C/text%3E%3C/svg%3E">
-<style>
-*{box-sizing:border-box;margin:0}
-body{min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:24px;background:#0B1B2B;background-image:radial-gradient(circle at 50% -10%,#14402F 0,transparent 55%);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#0B1B2B}
-.card{width:100%;max-width:440px;background:#fff;border-radius:24px;padding:30px 26px;box-shadow:0 30px 70px rgba(0,0,0,.35)}
-.logo{display:flex;align-items:center;gap:10px;font-weight:700;margin-bottom:20px}
-.logo i{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#1DBF8C,#0F8A64);display:grid;place-items:center;font-style:normal;font-weight:800;font-size:13px;color:#fff}
-h1{font-size:24px;line-height:1.2;letter-spacing:-.02em;margin-bottom:8px}
-p{color:#46566A;font-size:15px;margin-top:8px}
-.hrs{margin-top:18px;padding:14px 16px;border-radius:14px;background:#F3F5F8;font-size:14px;color:#46566A}
-.hrs b{color:#0B1B2B}
-</style>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="JobsInBrantford">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 </head>
 <body>
-<div class="card">
-  <div class="logo"><i>JiB</i>JobsInBrantford</div>
-  <h1>Worker sign-up is coming soon</h1>
-  <p>Soon you will be able to sign up here, upload your documents and see which cheques are ready to pick up.</p>
-  <div class="hrs"><b>Cheque pickup:</b> Monday and Friday, 11 am to 4 pm (break 1 to 1:30)<br>Unit 15 Lower, 340 Henry St., Brantford ON N3S 7V9</div>
-</div>
+<div id="root"></div>
+<div class="toast" id="toast" hidden></div>
+<script type="module" src="/src/worker/main.js"></script>
 </body>
 </html>
