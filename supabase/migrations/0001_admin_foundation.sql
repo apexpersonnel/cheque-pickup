@@ -376,3 +376,6 @@ grant select on public.audit_log to authenticated;
 create policy admins_read  on public.admins    for select to authenticated using (public.is_admin());
 create policy devices_read on public.devices   for select to authenticated using (public.is_super());
 create policy audit_read   on public.audit_log for select to authenticated using (public.is_admin());
+
+-- The project does not auto-grant new tables; the Edge Function (service role) reads admins during recovery.
+grant select on public.admins to service_role;

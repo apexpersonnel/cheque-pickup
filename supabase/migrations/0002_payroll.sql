@@ -68,6 +68,7 @@ alter table public.payroll_uploads enable row level security;
 alter table public.payroll_lines   enable row level security;
 revoke all on public.payroll_weeks, public.payroll_uploads, public.payroll_lines from anon, authenticated;
 grant select on public.payroll_weeks, public.payroll_uploads, public.payroll_lines to authenticated;
+grant all on public.payroll_weeks, public.payroll_uploads, public.payroll_lines to service_role;
 create policy weeks_read   on public.payroll_weeks   for select to authenticated using (public.is_admin());
 create policy uploads_read on public.payroll_uploads for select to authenticated using (public.is_admin());
 create policy lines_read   on public.payroll_lines   for select to authenticated using (public.is_admin());
